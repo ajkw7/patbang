@@ -1,0 +1,31 @@
+name: gds build B
+# Manual only: hardens build B (SRAM edge tables + flops) for comparison with build A.
+# Run it from the Actions tab (gds build B -> Run workflow). About 3 hours.
+on:
+  workflow_dispatch:
+
+jobs:
+  gds:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: checkout repo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Select build B
+        run: |
+          sed -i 's/^  localparam CFG_STORE = 0;/  localparam CFG_STORE = 1;/' src/tt_um_patbang.v
+          grep -n "localparam CFG_STORE" src/tt_um_patbang.v
+
+      # Build B only: 8k flops need more hold margin than build A. Patched here so
+      # src/config.json (and build A) stay unchanged. Fails if the line isn't found.
+      - name: Raise hold margin
+        run: |
+          sed -i 's/"PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,/"PL_RESIZER_HOLD_SLACK_MARGIN": 0.3,/' src/config.json
+          grep -n '"PL_RESIZER_HOLD_SLACK_MARGIN": 0.3,' src/config.json
+
+      - name: Build GDS
+        uses: TinyTapeout/tt-gds-action@ttihp27a
+        with:
+          pdk: ihp-sg13cmos5l

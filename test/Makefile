@@ -6,7 +6,7 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = tt_um_patbang.v
+PROJECT_SOURCES = tt_um_patbang.v pb_host.v pb_core.v pb_engine.v pb_cfg.v pb_cfgreg.v pb_sram.v pb_cond.v
 
 ifneq ($(GATES),yes)
 
@@ -33,6 +33,12 @@ VERILOG_SOURCES += $(PDK_LIBS_REF)/$(PDK_CELL_PREFIX)_stdcell/verilog/$(PDK_CELL
 # this gets copied in by the GDS action workflow
 VERILOG_SOURCES += $(PWD)/gate_level_netlist.v
 
+endif
+
+# Build B (SRAM + flops config store): make BUILD_B=1
+ifeq ($(BUILD_B),1)
+COMPILE_ARGS += -DPB_BUILD_B
+SIM_BUILD := $(SIM_BUILD)_b
 endif
 
 # Allow sharing configuration between design and testbench via `include`:

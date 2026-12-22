@@ -5,7 +5,7 @@ PATBANG drives and reads serial protocols without a CPU. Each of 4 engines runs 
 ## How to test
 
 1. Hold RUN (ui[2]) low and reset the chip.
-2. Load a program from examples/ with patload on the demo board (host link on ui[0], ui[1], ui[7:4] and uo[7:4]).
+2. Assemble programs with `tools/patasm.py` and load them over the host link (ui[0] SCK, ui[1] CS_N, ui[7:4] DI, uo[7:4] DO; protocol in spec.md). Check CFG_CRC (0x412) against the value patasm's host tools compute.
 3. Set RUN high. Lanes P0–P7 (uio) run the protocol; RXF_NE, TXF_E and IRQ on uo[2:0] flag FIFO and engine events.
 
 ## External hardware

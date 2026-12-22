@@ -1,0 +1,34 @@
+name: tools
+on: [push, workflow_dispatch]
+jobs:
+  patsim:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pytest
+      - run: python -m pytest -q tools/tests
+      - run: for f in examples/*.pat; do python tools/patcheck.py $f || exit 1; done
+  lockstep:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cfg_store: [0, 1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - run: pip install -r test/requirements.txt
+      - run: make -C test/core CFG_STORE=${{ matrix.cfg_store }}
+      - run: "! grep -qE '<(failure|error)' test/core/results.xml"
+  formal:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y yosys
+      - run: sh formal/run.sh 2>&1 | tee formal.log  # sh: web uploads drop the executable bit
+      - run: "! grep -q FAIL formal.log && [ $(grep -c SUCCESS formal.log) -eq 6 ]"

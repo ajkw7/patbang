@@ -1,0 +1,14 @@
+; Auto-baud, 9600 baud candidate: load autobaud_9600/19200/57600/115200.pat together.
+; All four engines listen to P0; the host sends 0x55 and keeps the engine that receives it.
+.engine 0
+.lane   RX = P0 input
+.period T_BIT = 1/9600, T_HALF = 1/19200
+.rxshift width=8 lsb_first
+
+IDLE:  on fall(RX)        -> START do tmr=T_HALF
+START: on tmr0 & !RX      -> BIT   do tmr=T_BIT, cnt=8
+       on tmr0 &  RX      -> IDLE
+BIT:   on tmr0 & cnt_last -> STOP  do sample RX, tmr=T_BIT, cnt--
+       on tmr0            -> BIT   do sample RX, tmr=T_BIT, cnt--
+STOP:  on tmr0 &  RX      -> IDLE  do push_rx
+       on tmr0 & !RX      -> IDLE                       ; framing error: wrong rate
