@@ -1,15 +1,6 @@
 name: gds
 
 on:
-  push:
-    # A GDS run takes about 3 hours: only rebuild when the hardware changes.
-    paths:
-      - "src/**"
-      - "info.yaml"
-      - "test/test.py"
-      - "test/tb.v"
-      - "test/Makefile"
-      - ".github/workflows/gds.yaml"
   workflow_dispatch:
 
 jobs:

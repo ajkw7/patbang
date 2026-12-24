@@ -1,5 +1,7 @@
 name: test
-on: [push, workflow_dispatch]
+on:
+  workflow_dispatch:
+
 jobs:
   test:
     runs-on: ubuntu-26.04
@@ -13,23 +15,22 @@ jobs:
         shell: bash
         run: sudo apt-get update && sudo apt-get install -y iverilog
 
-      # Set Python up and install cocotb
-      - name: Setup python
-        uses: actions/setup-python@v7
+      # uv installs Python and cocotb
+      - uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.11'
 
       - name: Install Python packages
         shell: bash
-        run: pip install -r test/requirements.txt
+        run: uv sync --locked --group dev
 
       - name: Run tests
         run: |
           cd test
-          make clean
-          make
+          uv run make clean
+          uv run make
           # make will return success even if the tests fail, so check results.xml for failed tests
-          python -m cocotb_tools.check_results results.xml
+          uv run python -m cocotb_tools.check_results results.xml
 
       - name: Test Summary
         uses: test-summary/action@v2.6

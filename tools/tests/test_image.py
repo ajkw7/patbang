@@ -69,6 +69,52 @@ def test_errors(src, msg):
         assemble(src)
 
 
+LANE = ".lane X = P0 push_pull"
+
+
+@pytest.mark.parametrize("src,msg", [
+    (f"{LANE}\n.lane X = P1 input", "line 2: lane X defined twice"),
+    (f"{LANE}\n.lane X = P1 shared", "line 2: lane X defined twice"),
+    (".period A = 5\n.period A = 9", "line 2: period A defined twice"),
+    (".period A = 5, A = 9", "line 1: period A defined twice"),
+    (".engine 0\n.engine 1", "line 2: .engine given twice"),
+    (".txshift width=8\n.txshift lsb_first", "line 2: .txshift given twice"),
+    ("\n.txshift widht=8", "line 2: unknown option widht=8"),
+    ("\n.txshift lsbfirst", "line 2: unknown option lsbfirst"),
+    (".rxshift fill=1", "line 1: unknown option fill=1"),
+    (".rxshift width=8 width=9", "line 1: option width given twice"),
+    (".rxshift lsb_first msb_first", "line 1: only one of"),
+    (f"{LANE} int=1", "line 1: unknown option int=1"),
+    (f"{LANE} init=5", "line 1: init must be 0 or 1"),
+    (f"{LANE} init=", "line 1: init must be a number"),
+    (f"{LANE} filter=x", "line 1: filter must be a number"),
+    (".txshift width=x", "line 1: width must be a number"),
+    ("S: on always -> S do cnt=3, cnt--", "line 1: one cnt operation per action"),
+    ("S: on always -> S do cnt1--, cnt1=3", "line 1: one cnt1 operation per action"),
+    (f"{LANE}\n.lane Y = P1 input\nS: on always -> S do sample X, sample Y", "line 3: one sample per action"),
+    (".period A = 5, B = 9\nS: on always -> S do tmr=A, tmr=B", "line 2: one tmr load per action"),
+    (".lane tmr0 = P0 input", "line 1: lane name tmr0 is a built-in source"),
+    (".lane host_flag = P0 shared", "line 1: lane name host_flag is a built-in source"),
+    ("\n.states 2\nA: on always -> B\nB: on always -> C\nC: on always -> A", "line 2: 3 states, .states allows 2"),
+    (".states 0", "line 1: .states must be at least 1"),
+    ("\n.period A = 1/0", "line 2: bad period value 1/0"),
+    (".period A = 1.2.3us", "line 1: bad period value"),
+    ("\n.engine", "line 2: expected .engine followed by one number"),
+    (".engine one", "line 1: .engine must be a number"),
+    (".engine 1 2", "line 1: expected .engine"),
+    (".states", "line 1: expected .states"),
+    (".sample_delay", "line 1: expected .sample_delay"),
+])
+def test_faulty_programs_are_refused_with_the_line(src, msg):
+    with pytest.raises(AsmError, match=msg):
+        assemble(src)
+
+
+def test_states_directive_allows_that_many():
+    p = assemble(".states 2\nA: on always -> B do cnt=3, cnt1--\nB: on always -> A do cnt--")
+    assert p.n_states == 2 and len(p.actions) == 3
+
+
 def test_16_state_engine_limit():
     text = "\n".join(f"S{i}: on always -> S{(i + 1) % 17}" for i in range(17))
     with pytest.raises(AsmError, match="states"):

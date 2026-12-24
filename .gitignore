@@ -7,7 +7,9 @@ runs
 tt_submission
 src/user_config.json
 src/config_merged.json
-test/sim_build
-test/__pycache__/
-test/results.xml
+sim_build/
+__pycache__/
+results.xml
+.pytest_cache/
+.venv/
 test/gate_level_netlist.v

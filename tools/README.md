@@ -10,4 +10,4 @@
 - `patload.py`: MicroPython loader for the demo board (copy it and `patbang/hostlink.py` as `hostlink.py` to the board); see its docstring.
 - `patbang/bus.py` also has a UART sink, SPI slave (modes 0-3), WS2812 decoder with timing checks and a PS/2 device.
 
-Run the tests with `python -m pytest -q tools/tests`.
+Run the tests with `uv run pytest -q tools/tests` from the repository root.

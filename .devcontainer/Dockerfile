@@ -13,11 +13,12 @@ RUN apt install -y iverilog gtkwave python3 python3-pip python3-venv python3-tk 
 RUN mkdir -p /ttsetup
 RUN git clone -b ${TT_SUPPORT_TOOLS_BRANCH} https://github.com/TinyTapeout/tt-support-tools /ttsetup/tt-support-tools
 
-COPY test/requirements.txt /ttsetup/test_requirements.txt
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+COPY pyproject.toml /ttsetup/pyproject.toml
 COPY .devcontainer/copy_tt_support_tools.sh /ttsetup
 
-RUN python -m venv /ttsetup/venv
-RUN /ttsetup/venv/bin/pip install -r /ttsetup/test_requirements.txt -r /ttsetup/tt-support-tools/requirements.txt
+RUN uv venv /ttsetup/venv
+RUN cd /ttsetup && uv pip install --python /ttsetup/venv/bin/python --group dev -r /ttsetup/tt-support-tools/requirements.txt
 
 # Install verible (for formatting)
 RUN umask 022 && \
@@ -26,4 +27,4 @@ RUN umask 022 && \
     chmod 755 /usr/local/bin
 
 # Install LibreLane (3.1.0.dev8 or newer is required for ihp-sg13cmos5l)
-RUN /ttsetup/venv/bin/pip install librelane==3.1.0.dev8
+RUN uv pip install --python /ttsetup/venv/bin/python librelane==3.1.0.dev8

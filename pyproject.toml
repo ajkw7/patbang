@@ -1,0 +1,17 @@
+[project]
+name = "patbang"
+version = "0.1.0"
+description = "Programmable protocol pattern engine tools and cocotb testbench"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.2",
+    "cocotb==2.1.0",
+]
+
+[tool.uv]
+package = false

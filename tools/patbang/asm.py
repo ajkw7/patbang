@@ -91,15 +91,35 @@ class Program:
         }
 
 
-def _kv(tokens):
-    out, flags = {}, []
+def _options(tokens, keys, choices):
+    """Split into {key: value} and the one flag given (or None); anything unknown is an error."""
+    kv, flag = {}, None
     for t in tokens:
-        if "=" in t:
-            k, v = t.split("=", 1)
-            out[k] = v
+        k, eq, v = t.partition("=")
+        if k not in (keys if eq else choices):
+            raise AsmError(f"unknown option {t}")
+        if eq:
+            if k in kv:
+                raise AsmError(f"option {k} given twice")
+            kv[k] = v
+        elif flag is not None:
+            raise AsmError(f"only one of {', '.join(choices)} allowed")
         else:
-            flags.append(t)
-    return out, flags
+            flag = t
+    return kv, flag
+
+
+def _int(text, what):
+    if not re.fullmatch(r"[+-]?[0-9]{1,9}", text):
+        raise AsmError(f"{what} must be a number, not {text}")
+    return int(text)
+
+
+def _number(toks):
+    """The value of a directive that takes a single number."""
+    if len(toks) != 2:
+        raise AsmError(f"expected {toks[0]} followed by one number")
+    return _int(toks[1], toks[0])
 
 
 def assemble(text, n_states=32, clock_hz=CLOCK_HZ):
@@ -107,6 +127,8 @@ def assemble(text, n_states=32, clock_hz=CLOCK_HZ):
     p.clock_hz = clock_hz
     pending = []
     cur = None
+    single = set()  # directives that may appear only once
+    states_ln = None
 
     for ln, raw in enumerate(text.splitlines(), 1):
         line = raw.split(";", 1)[0].strip()
@@ -114,6 +136,13 @@ def assemble(text, n_states=32, clock_hz=CLOCK_HZ):
             continue
         try:
             if line.startswith("."):
+                d = line.replace(",", " ").split()[0]
+                if d in single:
+                    raise AsmError(f"{d} given twice")
+                if d not in (".lane", ".period"):
+                    single.add(d)
+                if d == ".states":
+                    states_ln = ln
                 _directive(p, line)
                 continue
             m = re.match(r"(\w+):\s*(.*)$", line)
@@ -138,6 +167,8 @@ def assemble(text, n_states=32, clock_hz=CLOCK_HZ):
 
     if len(p.state_names) > n_states:
         raise AsmError(f"{len(p.state_names)} states, engine has {n_states}")
+    if len(p.state_names) > p.n_states:
+        raise AsmError(f"line {states_ln}: {len(p.state_names)} states, .states allows {p.n_states}")
     p.edges = [[] for _ in p.state_names]
     for ln, st, expr, nxt, acts in pending:
         try:
@@ -174,17 +205,23 @@ def _directive(p, line):
     toks = line.replace(",", " ").split()
     d = toks[0]
     if d == ".engine":
-        p.engine = int(toks[1])
+        p.engine = _number(toks)
         if not 0 <= p.engine <= 3:
             raise AsmError("engine must be 0-3")
     elif d == ".states":
-        p.n_states = int(toks[1])
+        p.n_states = _number(toks)
+        if p.n_states < 1:
+            raise AsmError(".states must be at least 1")
     elif d == ".lane":
         # .lane NAME = Pn mode [action|tx_shift_msb] [init=v] [filter=n]
         # .lane NAME = Pn shared   (read another engine's lane; no ownership)
         if len(toks) < 5 or toks[2] != "=":
             raise AsmError("expected .lane NAME = Pn mode ...")
         name, pin, mode = toks[1], _pin(toks[3]), toks[4]
+        if name in p.lanes:
+            raise AsmError(f"lane {name} defined twice")
+        if name in NAMED_SOURCES:
+            raise AsmError(f"lane name {name} is a built-in source")
         if mode == "shared":
             if len(toks) > 5:
                 raise AsmError("a shared lane takes no options")
@@ -194,25 +231,25 @@ def _directive(p, line):
             return
         if mode not in MODES:
             raise AsmError(f"bad lane mode {mode}")
-        kv, flags = _kv(toks[5:])
-        src = "action"
-        for f in flags:
-            if f == "tx_shift_msb":
-                src = "tx"
-            elif f != "action":
-                raise AsmError(f"bad lane option {f}")
+        kv, flag = _options(toks[5:], ("init", "filter"), ("action", "tx_shift_msb"))
+        src = "tx" if flag == "tx_shift_msb" else "action"
         if any(l.pin == pin for l in p.lanes.values()):
             raise AsmError(f"P{pin} used twice")
-        filt = int(kv.get("filter", 0))
+        filt = _int(kv.get("filter", "0"), "filter")
         if filt not in (0, 1, 2, 4):
             raise AsmError("filter must be 0, 1, 2 or 4")
-        p.lanes[name] = Lane(name, pin, mode, src, int(kv.get("init", 0)), filt)
+        init = _int(kv.get("init", "0"), "init")
+        if init not in (0, 1):
+            raise AsmError("init must be 0 or 1")
+        p.lanes[name] = Lane(name, pin, mode, src, init, filt)
     elif d == ".period":
         body = line[len(".period"):]
         for part in body.split(","):
             m = re.fullmatch(r"\s*(\w+)\s*=\s*(\S+)\s*", part)
             if not m:
                 raise AsmError(f"bad period {part.strip()}")
+            if m[1] in p.period_names:
+                raise AsmError(f"period {m[1]} defined twice")
             n = period_cycles(m[2], p.clock_hz)
             if not 1 <= n <= 65536:
                 raise AsmError(f"period {m[1]} out of range 1-65536")
@@ -221,11 +258,12 @@ def _directive(p, line):
             p.periods[len(p.period_names)] = n - 1  # TMR_ZERO exactly n cycles after load
             p.period_names.append(m[1])
     elif d in (".txshift", ".rxshift"):
-        kv, flags = _kv(toks[1:])
-        w = int(kv.get("width", 16))
+        keys = ("width", "fill") if d == ".txshift" else ("width",)
+        kv, flag = _options(toks[1:], keys, ("lsb_first", "msb_first"))
+        w = _int(kv.get("width", "16"), "width")
         if not 1 <= w <= 16:
             raise AsmError("width must be 1-16")
-        msb = "lsb_first" not in flags
+        msb = flag != "lsb_first"
         if d == ".txshift":
             if kv.get("fill", "1") != "1":
                 raise AsmError("TX shift always fills with 1")
@@ -233,7 +271,7 @@ def _directive(p, line):
         else:
             p.rx_width, p.rx_msb_first = w, msb
     elif d == ".sample_delay":
-        p.sample_delay = int(toks[1])
+        p.sample_delay = _number(toks)
         if not 0 <= p.sample_delay <= 3:
             raise AsmError("sample_delay must be 0-3")
     else:
@@ -245,18 +283,21 @@ UNITS = {"ns": 1e-9, "us": 1e-6, "ms": 1e-3, "s": 1.0}
 
 def period_cycles(text, clock_hz):
     """A period as cycles: 434 (cycles), 8.68us / 400ns / 1.5ms, or 1/115200 (seconds)."""
-    m = re.fullmatch(r"(\d+)", text)
-    if m:
-        return int(m[1])
-    m = re.fullmatch(r"([\d.]+)(ns|us|ms|s)", text)
-    if m:
-        secs = float(m[1]) * UNITS[m[2]]
-    else:
-        m = re.fullmatch(r"1/([\d.]+)", text)
-        if not m:
-            raise AsmError(f"bad period value {text}")
-        secs = 1 / float(m[1])
-    return max(1, round(secs * clock_hz))
+    try:
+        m = re.fullmatch(r"(\d+)", text)
+        if m:
+            return int(m[1])
+        m = re.fullmatch(r"([\d.]+)(ns|us|ms|s)", text)
+        if m:
+            secs = float(m[1]) * UNITS[m[2]]
+        else:
+            m = re.fullmatch(r"1/([\d.]+)", text)
+            if not m:
+                raise AsmError(f"bad period value {text}")
+            secs = 1 / float(m[1])
+        return max(1, round(secs * clock_hz))
+    except (ValueError, ArithmeticError):  # 1.2.3us, 1/0, or too large
+        raise AsmError(f"bad period value {text}") from None
 
 
 def _lane(p, name):
@@ -296,28 +337,32 @@ def _parse_expr(p, expr):
 
 def _parse_actions(p, text):
     f = {}
+
+    def once(key, val, what):
+        if key in f:
+            raise AsmError(f"one {what} per action")
+        f[key] = val
+
     for item in [s.strip() for s in text.split(",") if s.strip()]:
         m = re.fullmatch(r"drive\s+(\w+)\s*=\s*(\w+)", item)
         if m:
-            if "drv" in f:
-                raise AsmError("one drive per action")
             val = {"0": 0, "1": 1, "release": "rel", "tx": "tx"}.get(m[2])
             if val is None:
                 raise AsmError(f"bad drive value {m[2]}")
             lane = _lane(p, m[1])
             if lane.mode == "input":
                 raise AsmError(f"lane {m[1]} is an input" + (" (shared)" if lane.shared else ""))
-            f["drv"] = (lane.pin, val)
+            once("drv", (lane.pin, val), "drive")
             continue
         m = re.fullmatch(r"sample\s+(\w+)", item)
         if m:
-            f["sin"] = _lane(p, m[1]).pin
+            once("sin", _lane(p, m[1]).pin, "sample")
             continue
         m = re.fullmatch(r"tmr\s*=\s*(\w+)", item)
         if m:
             if m[1] not in p.period_names:
                 raise AsmError(f"unknown period {m[1]}")
-            f["tmr"] = p.period_names.index(m[1])
+            once("tmr", p.period_names.index(m[1]), "tmr load")
             continue
         m = re.fullmatch(r"(cnt1?)\s*=\s*(\d+)", item)
         if m:
@@ -330,11 +375,11 @@ def _parse_actions(p, text):
                 raise AsmError(f"{m[1]} has one load register; already {prev}")
             setattr(p, attr, v)
             setattr(p, attr + "_set", v)
-            f[m[1]] = "load"
+            once(m[1], "load", f"{m[1]} operation")
             continue
         m = re.fullmatch(r"(cnt1?)--", item)
         if m:
-            f[m[1]] = "dec"
+            once(m[1], "dec", f"{m[1]} operation")
             continue
         flag = {"sout": "sout", "push_rx": "push", "pop_tx": "pop",
                 "capture": "capture", "irq": "irq"}.get(item)
